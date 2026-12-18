@@ -1,4 +1,6 @@
 add_library(PanGenieLib STATIC 
+	bgzfwriter.cpp
+	vcfoutput.cpp
 	emissionprobabilitycomputer.cpp
 	copynumber.cpp
 	commandlineparser.cpp

@@ -1,6 +1,7 @@
 #include <iostream>
 #include <fstream>
 #include "fastareader.hpp"
+#include "gzstream.hpp"
 
 using namespace std;
 
@@ -12,15 +13,16 @@ FastaReader::FastaReader(string filename) {
 
 // std::map<std::string, DnaSequence*> name_to_sequence;
 void FastaReader::parse_file(string filename) {
-	ifstream file(filename);
-	if (!file.good()) {
-		throw runtime_error("FastaReader::parse_file: reference file cannot be opened.");
+	GzInputStream file(filename);
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
 	}
 	string line;
 	shared_ptr<DnaSequence> dna_seq = nullptr;
 	while (getline(file, line)) {
 		if (line.size() == 0) continue;
 		size_t start = line.find_first_not_of(" \t\r\n");
+		if (start == string::npos) continue;
 		size_t end = line.find_last_not_of(" \t\r\n");
 		line = line.substr(start, end-start+1);
 		if (line.size() == 0) continue;
@@ -44,6 +46,9 @@ void FastaReader::parse_file(string filename) {
 				dna_seq->append(line);
 			}
 		}
+	}
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
 	}
 }
 

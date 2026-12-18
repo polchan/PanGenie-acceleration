@@ -86,8 +86,13 @@ GenotypingResult GenotypingResult::get_specific_likelihoods (vector<unsigned sho
 		if ( alleles_to_consider.find(g.first.second) == alleles_to_consider.end() ) continue;
 		unsigned short i = index[g.first.first];
 		unsigned short j = index[g.first.second];
+		// Genotypes are stored with sorted allele indices, so the two alleles of
+		// the genotype can correspond to either haplotype. Check both positions
+		// to preserve phase when alleles are subsetted/re-indexed.
 		if (this->haplotype_1 == g.first.first) result.haplotype_1 = i;
-		if (this->haplotype_2 == g.first.second) result.haplotype_2 = j;
+		else if (this->haplotype_1 == g.first.second) result.haplotype_1 = j;
+		if (this->haplotype_2 == g.first.first) result.haplotype_2 = i;
+		else if (this->haplotype_2 == g.first.second) result.haplotype_2 = j;
 		result.add_to_likelihood(i, j, g.second);
 		sum += g.second;
 	}

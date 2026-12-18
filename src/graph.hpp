@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cassert>
 #include <memory>
+#include <ostream>
 #include <cereal/access.hpp>
 #include <cereal/types/map.hpp>
 #include <cereal/types/memory.hpp>
@@ -60,12 +61,18 @@ public:
 	const Variant& get_variant(size_t index) const;
 	/** return FastaReader underlying this object **/
 	const FastaReader& get_fasta_reader() const;
+	/** write genotyping results into an existing output stream **/
+	void write_genotypes(std::ostream& outfile, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false, const std::vector<std::string>& contigs = {});
 	/** write genotyping results into a VCF file **/
-	void write_genotypes(std::string filename, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false);
+	void write_genotypes(std::string filename, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false, const std::vector<std::string>& contigs = {});
+	/** write phasing results into an existing output stream **/
+	void write_phasing(std::ostream& outfile, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false, const std::vector<std::string>& contigs = {});
 	/** write phasing results into a VCF file **/
-	void write_phasing(std::string filename, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false);
+	void write_phasing(std::string filename, const std::vector<GenotypingResult>& genotyping_result, bool write_header, std::string sample, bool ignore_imputed = false, const std::vector<std::string>& contigs = {});
+	/** write a phased panel into an existing output stream **/
+	void write_sampled_panel(std::ostream& outfile, const std::vector<SampledPanel>& sampled_paths, bool write_header, const std::vector<std::string>& contigs = {});
 	/**  write phased panel into a VCF file **/
-	void write_sampled_panel(std::string filename, const std::vector<SampledPanel>& sampled_paths, bool write_header);
+	void write_sampled_panel(std::string filename, const std::vector<SampledPanel>& sampled_paths, bool write_header, const std::vector<std::string>& contigs = {});
 	/** construct reference sequence left of variant bubble at index **/
 	void get_left_overhang(size_t index, size_t length, DnaSequence& result) const;
 	/** construct reference sequence right of variant bubble **/

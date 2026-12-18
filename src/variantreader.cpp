@@ -4,6 +4,7 @@
 #include <math.h>
 #include <regex>
 #include "variantreader.hpp"
+#include "gzstream.hpp"
 
 using namespace std;
 
@@ -89,12 +90,9 @@ VariantReader::VariantReader(string filename, string reference_filename, size_t 
 	 phasing_outfile_open(false),
 	 variants_deleted(false)
 {
-	if (filename.substr(filename.size()-3,3).compare(".gz") == 0) {
-		throw runtime_error("VariantReader::VariantReader: Uncompressed VCF-file is required.");
-	}
-	ifstream file(filename);
-	if (!file.good()) {
-		throw runtime_error("VariantReader::VariantReader: input VCF file cannot be opened.");
+	GzInputStream file(filename);
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
 	}
 	string line;
 	string previous_chrom("");
@@ -243,6 +241,9 @@ VariantReader::VariantReader(string filename, string reference_filename, size_t 
 		previous_end_pos = current_end_pos;
 
 	}
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
+	}
 	// add last cluster to list
 	add_variant_cluster(previous_chrom, &variant_cluster);
 	cerr << "Identified " << this->nr_variants << " variants in total from VCF-file." << endl;
@@ -378,13 +379,12 @@ void VariantReader::open_genotyping_outfile(string filename) {
 	// TODO output command line
 	this->genotyping_outfile << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">" << endl;
 	this->genotyping_outfile << "##INFO=<ID=UK,Number=1,Type=Integer,Description=\"Total number of unique kmers.\">" << endl;
-	this->genotyping_outfile << "##INFO=<ID=AK,Number=R,Type=Integer,Description=\"Number of unique kmers per allele. Will be -1 for alleles not covered by any input haplotype path\">" << endl;
 	this->genotyping_outfile << "##INFO=<ID=MA,Number=1,Type=Integer,Description=\"Number of alleles missing in panel haplotypes.\">" << endl;
 	this->genotyping_outfile << "##INFO=<ID=ID,Number=A,Type=String,Description=\"Variant IDs.\">" << endl;
 	this->genotyping_outfile << "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">" << endl;
 	this->genotyping_outfile << "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality: phred scaled probability that the genotype is wrong.\">" << endl;
-	this->genotyping_outfile << "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Comma-separated log10-scaled genotype likelihoods for absent, heterozygous, homozygous.\">" << endl;
-	this->genotyping_outfile << "##FORMAT=<ID=KC,Number=1,Type=Float,Description=\"Local kmer coverage.\">" << endl;
+	this->genotyping_outfile << "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Comma-separated log10-scaled genotype likelihoods.\">" << endl;
+	this->genotyping_outfile << "##FORMAT=<ID=KC,Number=1,Type=Integer,Description=\"Local kmer coverage.\">" << endl;
 	this->genotyping_outfile << "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" << this->sample << endl; 
 }
 
@@ -402,11 +402,10 @@ void VariantReader::open_phasing_outfile(string filename) {
 	// TODO output command line
 	this->phasing_outfile << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">" << endl;
 	this->phasing_outfile << "##INFO=<ID=UK,Number=1,Type=Integer,Description=\"Total number of unique kmers.\">" << endl;
-	this->phasing_outfile << "##INFO=<ID=AK,Number=R,Type=Integer,Description=\"Number of unique kmers per allele. Will be -1 for alleles not covered by any input haplotype path.\">" << endl;
 	this->phasing_outfile << "##INFO=<ID=MA,Number=1,Type=Integer,Description=\"Number of alleles missing in panel haplotypes.\">" << endl;
 	this->phasing_outfile << "##INFO=<ID=ID,Number=A,Type=String,Description=\"Variant IDs.\">" << endl;
 	this->phasing_outfile << "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">" << endl;
-	this->phasing_outfile << "##FORMAT=<ID=KC,Number=1,Type=Float,Description=\"Local kmer coverage.\">" << endl;
+	this->phasing_outfile << "##FORMAT=<ID=KC,Number=1,Type=Integer,Description=\"Local kmer coverage.\">" << endl;
 	this->phasing_outfile << "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" << this->sample << endl;
 }
 

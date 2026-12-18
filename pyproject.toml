@@ -1,4 +1,0 @@
-[project]
-name = "PanGenie"
-authors = [{name = "Jana Ebler"}]
-dynamic = ["version", "description"]

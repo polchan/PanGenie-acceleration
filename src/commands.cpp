@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <zlib.h>
 #include <cereal/archives/binary.hpp>
+#include <cerrno>
+#include <cstring>
 #include <cstdio>
 #include "kmercounter.hpp"
 #include "jellyfishreader.hpp"
@@ -27,6 +29,8 @@
 #include "uniquekmercomputer.hpp"
 #include "threadpool.hpp"
 #include "haplotypesampler.hpp"
+#include "vcfoutput.hpp"
+#include "gzstream.hpp"
 
 using namespace std;
 
@@ -39,7 +43,7 @@ bool ends_with (string const &filename, string const &ending) {
     }
 }
 
-void check_input_file(string &filename) {
+void check_input_file(string &filename, bool allow_compressed = false) {
 	// check if file exists and can be opened
 	ifstream file(filename);
 	if (!file.good()) {
@@ -48,13 +52,37 @@ void check_input_file(string &filename) {
 		throw runtime_error(ss.str());
 	}
 	// make sure file is not compressed
-	if (ends_with(filename, ".gz")) {
+	if (!allow_compressed && ends_with(filename, ".gz")) {
 		stringstream ss;
 		ss << "File " << filename << " seems to be gzip-compressed. PanGenie requires an uncompressed file." << endl;
 		throw runtime_error(ss.str());
 	}
 }
 
+bool is_jellyfish_input(const string& readfile) {
+	vector<string> files = split_file_paths(readfile);
+	return (files.size() == 1) && ends_with(files[0], ".jf");
+}
+
+void check_read_input_files(const string& readfile) {
+	// -i accepts one or more whitespace-separated FASTA/FASTQ files. Files may
+	// be plain or gzip/bgzip-compressed and are decompressed while reading.
+	vector<string> files = split_file_paths(readfile);
+	if (files.empty()) {
+		throw runtime_error("No read input file was given with -i.");
+	}
+	size_t nr_jellyfish_files = 0;
+	for (const string& filename : files) {
+		ifstream file(filename);
+		if (!file.good()) {
+			throw runtime_error("File " + filename + " cannot be opened.");
+		}
+		if (ends_with(filename, ".jf")) nr_jellyfish_files += 1;
+	}
+	if ((nr_jellyfish_files > 0) && (files.size() > 1)) {
+		throw runtime_error("A Jellyfish .jf input file cannot be combined with other read files.");
+	}
+}
 
 struct Results {
 	mutex result_mutex;
@@ -221,7 +249,7 @@ void prepare_unique_kmers(string chromosome, KmerCounter* genomic_kmer_counts, s
 
 
 
-int run_single_command(string precomputed_prefix, string readfile, string reffile, string vcffile, size_t kmersize, string outname, string sample_name, size_t nr_jellyfish_threads, size_t nr_core_threads, bool only_genotyping, bool only_phasing, long double effective_N, long double regularization, bool count_only_graph, bool ignore_imputed, bool add_reference, size_t sampling_size, uint64_t hash_size, size_t panel_size, double recombrate, bool output_panel,  long double sampling_effective_N, unsigned short allele_penalty, bool serialize_output)
+int run_single_command(string precomputed_prefix, string readfile, string reffile, string vcffile, size_t kmersize, string outname, string sample_name, size_t nr_jellyfish_threads, size_t nr_core_threads, bool only_genotyping, bool only_phasing, long double effective_N, long double regularization, bool count_only_graph, bool ignore_imputed, bool add_reference, size_t sampling_size, uint64_t hash_size, size_t panel_size, double recombrate, bool output_panel,  long double sampling_effective_N, unsigned short allele_penalty, bool serialize_output, bool compress_output, bool write_csi)
 {
 
 	Timer timer;
@@ -249,10 +277,10 @@ int run_single_command(string precomputed_prefix, string readfile, string reffil
 	struct rusage rss_hmm;
 	struct rusage rss_total;
 
-	// check if input files exist and are uncompressed
-	check_input_file(reffile);
-	check_input_file(vcffile);
-	check_input_file(readfile);
+	// check if input files exist and can be opened
+	check_input_file(reffile, true);
+	check_input_file(vcffile, true);
+	check_read_input_files(readfile);
 
 	vector<string> chromosomes;
 	Results results;
@@ -310,7 +338,7 @@ int run_single_command(string precomputed_prefix, string readfile, string reffil
 
 			shared_ptr<KmerCounter> read_kmer_counts = nullptr;
 			// determine kmer copynumbers in reads
-			if (readfile.substr(std::max(3, (int) readfile.size())-3) == std::string(".jf")) {
+			if (is_jellyfish_input(readfile)) {
 				cerr << "Read pre-computed read kmer counts ..." << endl;
 				jellyfish::mer_dna::k(kmersize);
 				read_kmer_counts = shared_ptr<JellyfishReader>(new JellyfishReader(readfile, kmersize));
@@ -518,6 +546,12 @@ int run_single_command(string precomputed_prefix, string readfile, string reffil
 	} else {
 		cerr << "Write results to VCF ..." << endl;
 		if (!(only_genotyping && only_phasing)) assert (results.result.size() == chromosomes.size());
+		unique_ptr<VcfOutput> genotyping_out;
+		unique_ptr<VcfOutput> phasing_out;
+		unique_ptr<VcfOutput> panel_out;
+		if (!only_phasing) genotyping_out.reset(new VcfOutput(vcf_output_filename(outname + "_genotyping", compress_output), compress_output));
+		if (!only_genotyping) phasing_out.reset(new VcfOutput(vcf_output_filename(outname + "_phasing", compress_output), compress_output));
+		if (output_panel) panel_out.reset(new VcfOutput(vcf_output_filename(outname + "_panel", compress_output), compress_output));
 		bool write_header = true;
 		for (auto chromosome : chromosomes) {
 			// read serialized Graph object corresponding to current chromosome
@@ -529,18 +563,18 @@ int run_single_command(string precomputed_prefix, string readfile, string reffil
 			archive(graph);
 
 			cerr << "Writing results for chromosome " << chromosome << " ..." << endl;
-			if (!only_phasing) {
+			if (genotyping_out) {
 				// output genotyping results
-				graph.write_genotypes(outname + "_genotyping.vcf", results.result[chromosome], write_header, sample_name, ignore_imputed);
+				graph.write_genotypes(genotyping_out->stream(), results.result[chromosome], write_header, sample_name, ignore_imputed, chromosomes);
 			}
-			if (!only_genotyping) {
+			if (phasing_out) {
 				// output phasing results
-				graph.write_phasing(outname + "_phasing.vcf", results.result[chromosome], write_header, sample_name, ignore_imputed);
+				graph.write_phasing(phasing_out->stream(), results.result[chromosome], write_header, sample_name, ignore_imputed, chromosomes);
 			}
 
-			if (output_panel) {
+			if (panel_out) {
 				// output the sampled panel
-				graph.write_sampled_panel(outname + "_panel.vcf", chrom_to_sampled[chromosome], write_header);
+				graph.write_sampled_panel(panel_out->stream(), chrom_to_sampled[chromosome], write_header, chromosomes);
 			}
 
 			// write header only for first chromosome
@@ -549,6 +583,7 @@ int run_single_command(string precomputed_prefix, string readfile, string reffil
 			// remove file
 			remove(graph_filename.c_str());
 		}
+		VcfOutput::publish({genotyping_out.get(), phasing_out.get(), panel_out.get()}, write_csi);
 	}
 
 	getrusage(RUSAGE_SELF, &rss_total);
@@ -607,9 +642,9 @@ int run_index_command(string reffile, string vcffile, size_t kmersize, string ou
 	struct rusage rss_unique_kmers;
 	struct rusage rss_total;
 
-	// check if input files exist and are uncompressed
-	check_input_file(reffile);
-	check_input_file(vcffile);
+	// check if input files exist and are readable
+	check_input_file(reffile, true);
+	check_input_file(vcffile, true);
 
 	UniqueKmersMap unique_kmers_list;
 	vector<string> chromosomes;
@@ -727,7 +762,7 @@ int run_index_command(string reffile, string vcffile, size_t kmersize, string ou
 
 }
 
-int run_genotype_command(string precomputed_prefix, string readfile, string outname, string sample_name, size_t nr_jellyfish_threads, size_t nr_core_threads, bool only_genotyping, bool only_phasing, long double effective_N, long double regularization, bool count_only_graph, bool ignore_imputed, size_t sampling_size, uint64_t hash_size, size_t panel_size, double recombrate, bool output_panel,  long double sampling_effective_N, unsigned short allele_penalty, bool serialize_output)
+int run_genotype_command(string precomputed_prefix, string readfile, string outname, string sample_name, size_t nr_jellyfish_threads, size_t nr_core_threads, bool only_genotyping, bool only_phasing, long double effective_N, long double regularization, bool count_only_graph, bool ignore_imputed, size_t sampling_size, uint64_t hash_size, size_t panel_size, double recombrate, bool output_panel,  long double sampling_effective_N, unsigned short allele_penalty, bool serialize_output, bool compress_output, bool write_csi)
 {
 
 	Timer timer;
@@ -751,8 +786,8 @@ int run_genotype_command(string precomputed_prefix, string readfile, string outn
 	struct rusage rss_hmm;
 	struct rusage rss_total;
 
-	// check if input files exist and are uncompressed
-	check_input_file(readfile);
+	// check if input files exist and can be opened
+	check_read_input_files(readfile);
 
 	vector<string> chromosomes;
 	Results results;
@@ -819,7 +854,7 @@ int run_genotype_command(string precomputed_prefix, string readfile, string outn
 
 			shared_ptr<KmerCounter> read_kmer_counts = nullptr;
 			// determine kmer copynumbers in reads
-			if (readfile.substr(std::max(3, (int) readfile.size())-3) == std::string(".jf")) {
+			if (is_jellyfish_input(readfile)) {
 				cerr << "Read pre-computed read kmer counts ..." << endl;
 				jellyfish::mer_dna::k(kmersize);
 				read_kmer_counts = shared_ptr<JellyfishReader>(new JellyfishReader(readfile, kmersize));
@@ -1019,6 +1054,12 @@ int run_genotype_command(string precomputed_prefix, string readfile, string outn
 	} else {
 		cerr << "Write results to VCF ..." << endl;
 		if (!(only_genotyping && only_phasing)) assert (results.result.size() == chromosomes.size());
+		unique_ptr<VcfOutput> genotyping_out;
+		unique_ptr<VcfOutput> phasing_out;
+		unique_ptr<VcfOutput> panel_out;
+		if (!only_phasing) genotyping_out.reset(new VcfOutput(vcf_output_filename(outname + "_genotyping", compress_output), compress_output));
+		if (!only_genotyping) phasing_out.reset(new VcfOutput(vcf_output_filename(outname + "_phasing", compress_output), compress_output));
+		if (output_panel) panel_out.reset(new VcfOutput(vcf_output_filename(outname + "_panel", compress_output), compress_output));
 		bool write_header = true;
 		for (auto chromosome : chromosomes) {
 			// read serialized Graph object corresponding to current chromosome
@@ -1030,23 +1071,24 @@ int run_genotype_command(string precomputed_prefix, string readfile, string outn
 			archive(graph);
 
 			cerr << "Writing results for chromosome " << chromosome << " ..." << endl;
-			if (!only_phasing) {
+			if (genotyping_out) {
 				// output genotyping results
-				graph.write_genotypes(outname + "_genotyping.vcf", results.result[chromosome], write_header, sample_name, ignore_imputed);
+				graph.write_genotypes(genotyping_out->stream(), results.result[chromosome], write_header, sample_name, ignore_imputed, chromosomes);
 			}
-			if (!only_genotyping) {
+			if (phasing_out) {
 				// output phasing results
-				graph.write_phasing(outname + "_phasing.vcf", results.result[chromosome], write_header, sample_name, ignore_imputed);
+				graph.write_phasing(phasing_out->stream(), results.result[chromosome], write_header, sample_name, ignore_imputed, chromosomes);
 			}
 
-			if (output_panel) {
+			if (panel_out) {
 				// output the sampled panel
-				graph.write_sampled_panel(outname + "_panel.vcf", chrom_to_sampled[chromosome], write_header);
+				graph.write_sampled_panel(panel_out->stream(), chrom_to_sampled[chromosome], write_header, chromosomes);
 			}
 	
 			// write header only for first chromosome
 			write_header = false;
 		}
+		VcfOutput::publish({genotyping_out.get(), phasing_out.get(), panel_out.get()}, write_csi);
 	}
 
 	getrusage(RUSAGE_SELF, &rss_total);
@@ -1085,7 +1127,7 @@ int run_genotype_command(string precomputed_prefix, string readfile, string outn
 
 
 
-int run_vcf_command(string precomputed_prefix, string results_name, string outname, string sample_name, bool only_genotyping, bool only_phasing, bool ignore_imputed)
+int run_vcf_command(string precomputed_prefix, string results_name, string outname, string sample_name, bool only_genotyping, bool only_phasing, bool ignore_imputed, bool compress_output, bool write_csi)
 {
 
 	Timer timer;
@@ -1109,6 +1151,12 @@ int run_vcf_command(string precomputed_prefix, string results_name, string outna
 
 	// write the output VCF
 	cerr << "Write results to VCF ..." << endl;
+	vector<string> result_chromosomes;
+	for (const auto& entry : results.result) result_chromosomes.push_back(entry.first);
+	unique_ptr<VcfOutput> genotyping_out;
+	unique_ptr<VcfOutput> phasing_out;
+	if (!only_phasing) genotyping_out.reset(new VcfOutput(vcf_output_filename(outname + "_genotyping", compress_output), compress_output));
+	if (!only_genotyping) phasing_out.reset(new VcfOutput(vcf_output_filename(outname + "_phasing", compress_output), compress_output));
 	bool write_header = true;
 
 	for (auto it = results.result.begin(); it != results.result.end(); ++it) {
@@ -1121,18 +1169,19 @@ int run_vcf_command(string precomputed_prefix, string results_name, string outna
 		archive(graph);
 
 		cerr << "Writing results for chromosome " << it->first << " ..." << endl;
-		if (!only_phasing) {
+		if (genotyping_out) {
 			// output genotyping results
-			graph.write_genotypes(outname + "_genotyping.vcf", it->second, write_header, sample_name, ignore_imputed);
+			graph.write_genotypes(genotyping_out->stream(), it->second, write_header, sample_name, ignore_imputed, result_chromosomes);
 		}
-		if (!only_genotyping) {
+		if (phasing_out) {
 			// output phasing results
-			graph.write_phasing(outname + "_phasing.vcf", it->second, write_header, sample_name, ignore_imputed);
+			graph.write_phasing(phasing_out->stream(), it->second, write_header, sample_name, ignore_imputed, result_chromosomes);
 		}
 
 		// write header only for first chromosome
 		write_header = false;
 	}
+	VcfOutput::publish({genotyping_out.get(), phasing_out.get()}, write_csi);
 
 	getrusage(RUSAGE_SELF, &rss_total);
 	time_writing = timer.get_interval_time();
@@ -1153,7 +1202,7 @@ int run_vcf_command(string precomputed_prefix, string results_name, string outna
 
 
 
-int run_sampling(string precomputed_prefix, string readfile, string outname, size_t nr_jellyfish_threads, size_t nr_core_threads, long double regularization, bool count_only_graph, uint64_t hash_size, size_t panel_size, double recombrate, long double sampling_effective_N, unsigned short allele_penalty)
+int run_sampling(string precomputed_prefix, string readfile, string outname, size_t nr_jellyfish_threads, size_t nr_core_threads, long double regularization, bool count_only_graph, uint64_t hash_size, size_t panel_size, double recombrate, long double sampling_effective_N, unsigned short allele_penalty, bool compress_output, bool write_csi)
 {
 
 	Timer timer;
@@ -1172,8 +1221,8 @@ int run_sampling(string precomputed_prefix, string readfile, string outname, siz
 	struct rusage rss_probabilities;
 	struct rusage rss_total;
 
-	// check if input files exist and are uncompressed
-	check_input_file(readfile);
+	// check if input files exist and can be opened
+	check_read_input_files(readfile);
 
 	vector<string> chromosomes;
 	Results results;
@@ -1235,7 +1284,7 @@ int run_sampling(string precomputed_prefix, string readfile, string outname, siz
 
 			shared_ptr<KmerCounter> read_kmer_counts = nullptr;
 			// determine kmer copynumbers in reads
-			if (readfile.substr(std::max(3, (int) readfile.size())-3) == std::string(".jf")) {
+			if (is_jellyfish_input(readfile)) {
 				cerr << "Read pre-computed read kmer counts ..." << endl;
 				jellyfish::mer_dna::k(kmersize);
 				read_kmer_counts = shared_ptr<JellyfishReader>(new JellyfishReader(readfile, kmersize));
@@ -1321,6 +1370,9 @@ int run_sampling(string precomputed_prefix, string readfile, string outname, siz
 
 	// write the output VCF
 	cerr << "Write results to VCF ..." << endl;
+	vector<string> panel_chromosomes;
+	for (const auto& entry : chrom_to_sampled) panel_chromosomes.push_back(entry.first);
+	unique_ptr<VcfOutput> panel_out(new VcfOutput(vcf_output_filename(outname + "_panel", compress_output), compress_output));
 	bool write_header = true;
 	for (auto it = chrom_to_sampled.begin(); it != chrom_to_sampled.end(); ++it) {
 		// read serialized Graph object corresponding to current chromosome
@@ -1331,11 +1383,12 @@ int run_sampling(string precomputed_prefix, string readfile, string outname, siz
 		cereal::BinaryInputArchive archive( os );
 		archive(graph);
 
-		graph.write_sampled_panel(outname + "_panel.vcf", it->second, write_header);
+		graph.write_sampled_panel(panel_out->stream(), it->second, write_header, panel_chromosomes);
 
 		// write header only for first chromosome
 		write_header = false;
 	}
+	VcfOutput::publish({panel_out.get()}, write_csi);
 
 
 

@@ -154,6 +154,21 @@ TEST_CASE("GenotypingResult get_specific_likelihoods2", "[GenotypingResult get_s
 	}
 }
 
+TEST_CASE("GenotypingResult get_specific_likelihoods preserves haplotype order", "[GenotypingResult get_specific_likelihoods phase]") {
+	GenotypingResult r;
+	r.add_to_likelihood(0,2,0.7);
+	r.add_to_likelihood(2,2,0.3);
+	// Haplotypes are intentionally stored in the opposite order of the
+	// sorted genotype key (0,2): haplotype 1 carries allele 2 and
+	// haplotype 2 carries allele 0.
+	r.add_first_haplotype_allele(2);
+	r.add_second_haplotype_allele(0);
+
+	vector<unsigned short> defined_alleles = {0,2};
+	GenotypingResult specific = r.get_specific_likelihoods(defined_alleles);
+	REQUIRE(specific.get_haplotype() == pair<unsigned short, unsigned short>(1,0));
+}
+
 TEST_CASE("GenotypingResult get_genotype_quality unnormalized", "[GenotypingResult get_genotype_quality unnormalized]") {
 
 	GenotypingResult r;

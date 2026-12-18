@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
 	cerr << endl;
 	cerr << "program: PanGenie - genotyping based on kmer-counting and known haplotype sequences." << endl;
 	cerr << "author: Jana Ebler" << endl << endl;
-	cerr << "version: v4.2.2" << endl;
+	cerr << "version: " << PANGENIE_VERSION << endl;
 
 	string reffile = "";
 	string vcffile = "";
@@ -27,9 +27,9 @@ int main(int argc, char* argv[]) {
 
 	// parse the command line arguments
 	CommandLineParser argument_parser;
-	argument_parser.add_command("PanGenie-index [options] -r <reference.fa> -v <variants.vcf> -o <index-prefix>");
-	argument_parser.add_mandatory_argument('r', "reference genome in FASTA format. NOTE: INPUT FASTA FILE MUST NOT BE COMPRESSED");
-	argument_parser.add_mandatory_argument('v', "variants in VCF format. NOTE: INPUT VCF FILE MUST NOT BE COMPRESSED");
+	argument_parser.add_command("PanGenie-index [options] -r <reference.fa[.gz]> -v <variants.vcf[.gz]> -o <index-prefix>");
+	argument_parser.add_mandatory_argument('r', "reference genome in FASTA format (may be gzip/bgzip-compressed)");
+	argument_parser.add_mandatory_argument('v', "variants in VCF format (may be gzip/bgzip-compressed)");
 	argument_parser.add_mandatory_argument('o', "prefix of the output files. NOTE: the given path must not include non-existent folders");
 	argument_parser.add_optional_argument('k', "31", "kmer size");
 	argument_parser.add_optional_argument('t', "1", "number of threads to use for kmer-counting");
@@ -69,7 +69,13 @@ int main(int argc, char* argv[]) {
 	argument_parser.info();
 
 	// run preprocessing
-	int exit_code = run_index_command(reffile, vcffile, kmersize, outname, nr_jellyfish_threads, add_reference, hash_size);
+	int exit_code = 0;
+	try {
+		exit_code = run_index_command(reffile, vcffile, kmersize, outname, nr_jellyfish_threads, add_reference, hash_size);
+	} catch (const exception& e) {
+		cerr << endl << "Error: " << e.what() << endl;
+		return 1;
+	}
 	getrusage(RUSAGE_SELF, &rss_total);
 
 

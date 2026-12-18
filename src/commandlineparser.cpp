@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdio.h>
 #include <unistd.h>
+#include <getopt.h>
 
 using namespace std;
 
@@ -71,15 +72,28 @@ void CommandLineParser::not_both(char name1, char name2) {
 }
 
 void CommandLineParser::parse(int argc, char* argv[]) {
+	static const option options[] = {
+		{"help", no_argument, nullptr, 'h'},
+		{"version", no_argument, nullptr, 256},
+		{nullptr, 0, nullptr, 0}
+	};
 	int c;
-	while ((c = getopt(argc, argv, this->parser_string.c_str())) != -1) {
+	while ((c = getopt_long(argc, argv, this->parser_string.c_str(), options, nullptr)) != -1) {
+		if (c == 256) {
+			cout << PANGENIE_VERSION << endl;
+			throw exception(); // same successful early exit as help
+		}
 		// check if option exists
 		if (this->arg_to_string.find(c) != this->arg_to_string.end()) {
 			if (this->flag_to_parameter.find(c) != this->flag_to_parameter.end()) {
 				// argument is a flag, set it to true
 				this->flag_to_parameter[c] = true;
 			} else {
-				this->arg_to_parameter[c] = string(optarg);
+				if (!arg_to_parameter.emplace(c, optarg).second) {
+					string message = string("Error: duplicate option -") + char(c) + ".";
+					if (c == 'i') message += " Use one -i with the file list quoted as a single argument.";
+					throw runtime_error(message);
+				}
 			}	
 		} else if (c == 'h') {
 			usage();
@@ -90,7 +104,10 @@ void CommandLineParser::parse(int argc, char* argv[]) {
 			throw runtime_error(oss.str());
 		} else {
 			ostringstream oss;
-			oss << "Error: unknown option -" << (char) optopt << "." << endl;
+			oss << "Error: unknown option ";
+			if (optopt) oss << '-' << char(optopt);
+			else oss << argv[optind - 1];
+			oss << "." << endl;
 			throw runtime_error(oss.str());
 		} 
 	}
@@ -130,6 +147,16 @@ void CommandLineParser::parse(int argc, char* argv[]) {
 		}
 	}
 
+	// Detect leftover positional arguments instead of silently ignoring them.
+	// This is especially important for -i, which accepts a whitespace-separated
+	// file list and therefore has to be quoted as one shell argument.
+	if (optind < argc) {
+		ostringstream oss;
+		oss << "Error: unexpected positional argument '" << argv[optind] << "'. "
+		    << "If you intended to pass multiple read files to -i, quote the file list as a single argument." << endl;
+		throw runtime_error(oss.str());
+	}
+
 }
 
 string CommandLineParser::get_argument(char name) {
@@ -153,6 +180,7 @@ void CommandLineParser::usage() {
 	cerr << "usage: " << endl << this->command << endl;
 	cerr << endl;
 	cerr << "options:" << endl;
+	cerr << "\t-h, --help\tshow usage\n\t--version\tshow fork version\n";
 	for (auto it = this->arg_to_string.begin(); it != this->arg_to_string.end(); ++it) {
 		// check if flag
 		if (this->flag_to_parameter.find(it->first) != this->flag_to_parameter.end()) {

@@ -1,0 +1,7 @@
+/build*/
+/rust/target/
+*.fq.gz
+*.fastq.gz
+*_genotyping.vcf*
+*_phasing.vcf*
+*.log

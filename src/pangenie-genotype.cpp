@@ -16,7 +16,7 @@ int main(int argc, char* argv[]) {
 	cerr << endl;
 	cerr << "program: PanGenie - genotyping based on kmer-counting and known haplotype sequences." << endl;
 	cerr << "author: Jana Ebler" << endl << endl;
-	cerr << "version: v4.2.2" << endl;
+	cerr << "version: " << PANGENIE_VERSION << endl;
 
 	string reffile = "";
 	string vcffile = "";
@@ -43,16 +43,17 @@ int main(int argc, char* argv[]) {
 	bool output_panel = false;
 	unsigned short allele_penalty = 5;
 	bool serialize_output = false;
+	bool uncompressed_vcf = false;
 
 	// parse the command line arguments
 	CommandLineParser argument_parser;
-	argument_parser.add_command("PanGenie [options] -f <index-prefix> -i <reads.fa/fq> -o <outfile-prefix>\nPanGenie [options] -i <reads.fa/fq> -r <reference.fa> -v <variants.vcf> -o <outfile-prefix>");
-	argument_parser.add_optional_argument('r', "", "reference genome in FASTA format. NOTE: INPUT FASTA FILE MUST NOT BE COMPRESSED");
-	argument_parser.add_optional_argument('v', "", "variants in VCF format. NOTE: INPUT VCF FILE MUST NOT BE COMPRESSED");
+	argument_parser.add_command("PanGenie [options] -f <index-prefix> -i <reads.fa/fq[.gz]> -o <outfile-prefix>\nPanGenie [options] -i <reads.fa/fq[.gz]> -r <reference.fa[.gz]> -v <variants.vcf[.gz]> -o <outfile-prefix>");
+	argument_parser.add_optional_argument('r', "", "reference genome in FASTA format (may be gzip/bgzip-compressed)");
+	argument_parser.add_optional_argument('v', "", "variants in VCF format (may be gzip/bgzip-compressed)");
 	argument_parser.add_optional_argument('k', "31", "kmer size");
-	argument_parser.add_mandatory_argument('i', "sequencing reads in FASTA/FASTQ format or Jellyfish database in jf format. NOTE: INPUT FASTA/Q FILE MUST NOT BE COMPRESSED");
+	argument_parser.add_mandatory_argument('i', "sequencing reads in FASTA/FASTQ format or Jellyfish database in jf format. FASTA/FASTQ files may be gzip/bgzip-compressed; multiple files can be given separated by spaces as one quoted argument");
 	argument_parser.add_optional_argument('f', "", "Filename prefix of files computed by PanGenie-index (i.e. option -o used with PanGenie-index)");
-	argument_parser.add_optional_argument('o', "result", "prefix of the output files. NOTE: the given path must not include non-existent folders");
+	argument_parser.add_optional_argument('o', "result", "prefix of the output files. VCF outputs are BGZF-compressed (.vcf.gz) unless -V is given. NOTE: the given path must not include non-existent folders");
 	argument_parser.add_optional_argument('s', "sample", "name of the sample (will be used in the output VCFs)");
 	argument_parser.add_optional_argument('j', "1", "number of threads to use for kmer-counting");
 	argument_parser.add_optional_argument('t', "1", "number of threads to use for core algorithm. Largest number of threads possible is the number of chromosomes given in the VCF");
@@ -67,6 +68,8 @@ int main(int argc, char* argv[]) {
 	argument_parser.add_optional_argument('y', "5", "Penality used for already selected alleles in sampling step.");
 	argument_parser.add_optional_argument('b', "0.01", "effective population size for sampling step.");
 	argument_parser.add_flag_argument('w', "instead of writing an output vcf, serialize genotyping results.");
+	argument_parser.add_flag_argument('V', "write legacy uncompressed VCF files (.vcf) instead of BGZF-compressed .vcf.gz");
+	argument_parser.add_flag_argument('I', "create a CSI for each compressed VCF using bcftools (incompatible with -V and -w)");
 
 	argument_parser.exactly_one('f', 'v');
 	argument_parser.exactly_one('f', 'r');
@@ -75,6 +78,8 @@ int main(int argc, char* argv[]) {
 
 	try {
 		argument_parser.parse(argc, argv);
+		if (argument_parser.get_flag('I') && (argument_parser.get_flag('V') || argument_parser.get_flag('w')))
+			throw runtime_error("Error: -I requires compressed VCF output and conflicts with -V and -w.");
 	} catch (const runtime_error& e) {
 		argument_parser.usage();
 		cerr << e.what() << endl;
@@ -119,6 +124,7 @@ int main(int argc, char* argv[]) {
 		iss >> hash_size;
 		output_panel = argument_parser.get_flag('d');
 		serialize_output = argument_parser.get_flag('w');
+		uncompressed_vcf = argument_parser.get_flag('V');
 	} catch (const runtime_error& e) {
 		argument_parser.usage();
 		cerr << e.what() << endl;
@@ -129,7 +135,13 @@ int main(int argc, char* argv[]) {
 		precomputed_prefix = argument_parser.get_argument('f');
 
 		// run genotyping
-		int exit_code = run_genotype_command(precomputed_prefix, readfile, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, sampling_size, hash_size, panel_size, recombrate, output_panel, sampling_effective_N, allele_penalty, serialize_output);
+		int exit_code = 0;
+		try {
+			exit_code = run_genotype_command(precomputed_prefix, readfile, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, sampling_size, hash_size, panel_size, recombrate, output_panel, sampling_effective_N, allele_penalty, serialize_output, !uncompressed_vcf, argument_parser.get_flag('I'));
+		} catch (const exception& e) {
+			cerr << endl << "Error: " << e.what() << endl;
+			return 1;
+		}
 
 		getrusage(RUSAGE_SELF, &rss_total);
 
@@ -155,7 +167,13 @@ int main(int argc, char* argv[]) {
 
 		cerr << endl << "NOTE: by running PanGenie-index first to pre-process data, you can reduce memory usage and speed up PanGenie. This is helpful especially when genotyping the same variants across multiple samples." << endl << endl;
 
-		int exit_code = run_single_command(outname, readfile, reffile, vcffile, kmersize, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, add_reference, sampling_size, hash_size, panel_size, recombrate, output_panel, sampling_effective_N, allele_penalty, serialize_output);
+		int exit_code = 0;
+		try {
+			exit_code = run_single_command(outname, readfile, reffile, vcffile, kmersize, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, add_reference, sampling_size, hash_size, panel_size, recombrate, output_panel, sampling_effective_N, allele_penalty, serialize_output, !uncompressed_vcf, argument_parser.get_flag('I'));
+		} catch (const exception& e) {
+			cerr << endl << "Error: " << e.what() << endl;
+			return 1;
+		}
 
 		getrusage(RUSAGE_SELF, &rss_total);
 

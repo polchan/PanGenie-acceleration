@@ -3,6 +3,8 @@
 #include "../src/fastareader.hpp"
 #include <vector>
 #include <string>
+#include <fstream>
+#include <cstdio>
 
 using namespace std;
 
@@ -11,6 +13,17 @@ TEST_CASE("FastaReader contains_name", "[FastaReader contains_name]") {
 	REQUIRE(f.contains_name("chr01"));
 	REQUIRE(f.contains_name("chr02"));
 	REQUIRE(!f.contains_name("chr03"));
+}
+
+TEST_CASE("FastaReader ignores whitespace-only lines", "[FastaReader whitespace]") {
+	string filename = "./pangenie-fasta-whitespace-test.fa";
+	{
+		ofstream out(filename);
+		out << ">chr1\nACGT\n   \nACGT\n";
+	}
+	FastaReader f(filename);
+	REQUIRE(f.get_size_of("chr1") == 8);
+	std::remove(filename.c_str());
 }
 
 TEST_CASE("FastaReader get_size_of", "[FastaReader get_size_of]") {

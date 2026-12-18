@@ -115,7 +115,7 @@ const FastaReader& Graph::get_fasta_reader() const {
 	return this->fasta_reader;
 }
 
-void Graph::write_genotypes(string filename, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed) {
+void Graph::write_genotypes(ostream& genotyping_outfile, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed, const vector<string>& contigs) {
 	if (this->variants_deleted) {
 		throw runtime_error("Graph::write_genotypes_of: variants have been deleted by delete_variant funtion. Re-build object.");
 	}
@@ -124,32 +124,24 @@ void Graph::write_genotypes(string filename, const vector<GenotypingResult>& gen
 		throw runtime_error("Graph::write_genotypes_of: number of variants and number of computed genotypes differ.");
 	}
 
-	ofstream genotyping_outfile;
 	if (write_header) {
-		genotyping_outfile.open(filename);
-		if (! genotyping_outfile.is_open()) {
-			throw runtime_error("Graph::write_genotypes_of: genotyping output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
-		
 		// write VCF header lines
 		genotyping_outfile << "##fileformat=VCFv4.2" << endl;
 		genotyping_outfile << "##fileDate=" << graph_get_date() << endl;
+		genotyping_outfile << "##source=PanGenie" << endl;
+		for (const string& contig : contigs) {
+			genotyping_outfile << "##contig=<ID=" << contig << ">" << endl;
+		}
 		// TODO output command line
 		genotyping_outfile << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">" << endl;
 		genotyping_outfile << "##INFO=<ID=UK,Number=1,Type=Integer,Description=\"Total number of unique kmers.\">" << endl;
-		genotyping_outfile << "##INFO=<ID=AK,Number=R,Type=Integer,Description=\"Number of unique kmers per allele. Will be -1 for alleles not covered by any input haplotype path\">" << endl;
 		genotyping_outfile << "##INFO=<ID=MA,Number=1,Type=Integer,Description=\"Number of alleles missing in panel haplotypes.\">" << endl;
 		genotyping_outfile << "##INFO=<ID=ID,Number=A,Type=String,Description=\"Variant IDs.\">" << endl;
 		genotyping_outfile << "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">" << endl;
 		genotyping_outfile << "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality: phred scaled probability that the genotype is wrong.\">" << endl;
-		genotyping_outfile << "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Comma-separated log10-scaled genotype likelihoods for absent, heterozygous, homozygous.\">" << endl;
-		genotyping_outfile << "##FORMAT=<ID=KC,Number=1,Type=Float,Description=\"Local kmer coverage.\">" << endl;
+		genotyping_outfile << "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Comma-separated log10-scaled genotype likelihoods.\">" << endl;
+		genotyping_outfile << "##FORMAT=<ID=KC,Number=1,Type=Integer,Description=\"Local kmer coverage.\">" << endl;
 		genotyping_outfile << "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" << sample << endl; 
-	} else {
-		genotyping_outfile.open(filename, std::ios_base::app);
-		if (! genotyping_outfile.is_open()) {
-			throw runtime_error("Graph::write_genotypes_of: genotyping output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
 	}
 
 	size_t counter = 0;
@@ -277,7 +269,20 @@ void Graph::write_genotypes(string filename, const vector<GenotypingResult>& gen
 	}
 }
 
-void Graph::write_phasing(string filename, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed) {
+void Graph::write_genotypes(string filename, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed, const vector<string>& contigs) {
+	ofstream genotyping_outfile;
+	if (write_header) {
+		genotyping_outfile.open(filename);
+	} else {
+		genotyping_outfile.open(filename, std::ios_base::app);
+	}
+	if (! genotyping_outfile.is_open()) {
+		throw runtime_error("Graph::write_genotypes_of: genotyping output file cannot be opened. Note that the filename must not contain non-existing directories.");
+	}
+	write_genotypes(genotyping_outfile, genotyping_result, write_header, sample, ignore_imputed, contigs);
+}
+
+void Graph::write_phasing(ostream& phasing_outfile, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed, const vector<string>& contigs) {
 	if (this->variants_deleted) {
 		throw runtime_error("Graph::write_phasing_of: variants have been deleted by delete_variant funtion. Re-build object.");
 	}
@@ -286,30 +291,22 @@ void Graph::write_phasing(string filename, const vector<GenotypingResult>& genot
 		throw runtime_error("Graph::write_phasing_of: number of variants and number of computed phasings differ.");
 	}
 
-	ofstream phasing_outfile;
 	if (write_header) {
-		phasing_outfile.open(filename);
-		if (! phasing_outfile.is_open()) {
-			throw runtime_error("Graph::write_phasing_of: phasing output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
-
 		// write VCF header lines
 		phasing_outfile << "##fileformat=VCFv4.2" << endl;
 		phasing_outfile << "##fileDate=" << graph_get_date() << endl;
+		phasing_outfile << "##source=PanGenie" << endl;
+		for (const string& contig : contigs) {
+			phasing_outfile << "##contig=<ID=" << contig << ">" << endl;
+		}
 		// TODO output command line
 		phasing_outfile << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">" << endl;
 		phasing_outfile << "##INFO=<ID=UK,Number=1,Type=Integer,Description=\"Total number of unique kmers.\">" << endl;
-		phasing_outfile << "##INFO=<ID=AK,Number=R,Type=Integer,Description=\"Number of unique kmers per allele. Will be -1 for alleles not covered by any input haplotype path.\">" << endl;
 		phasing_outfile << "##INFO=<ID=MA,Number=1,Type=Integer,Description=\"Number of alleles missing in panel haplotypes.\">" << endl;
 		phasing_outfile << "##INFO=<ID=ID,Number=A,Type=String,Description=\"Variant IDs.\">" << endl;
 		phasing_outfile << "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">" << endl;
-		phasing_outfile << "##FORMAT=<ID=KC,Number=1,Type=Float,Description=\"Local kmer coverage.\">" << endl;
+		phasing_outfile << "##FORMAT=<ID=KC,Number=1,Type=Integer,Description=\"Local kmer coverage.\">" << endl;
 		phasing_outfile << "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" << sample << endl;
-	} else {
-		phasing_outfile.open(filename, std::ios_base::app);
-		if (! phasing_outfile.is_open()) {
-			throw runtime_error("Graph::write_phasing_of: phasing output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
 	}
 
 	size_t counter = 0;
@@ -414,8 +411,20 @@ void Graph::write_phasing(string filename, const vector<GenotypingResult>& genot
 	}
 }
 
+void Graph::write_phasing(string filename, const vector<GenotypingResult>& genotyping_result, bool write_header, string sample, bool ignore_imputed, const vector<string>& contigs) {
+	ofstream phasing_outfile;
+	if (write_header) {
+		phasing_outfile.open(filename);
+	} else {
+		phasing_outfile.open(filename, std::ios_base::app);
+	}
+	if (! phasing_outfile.is_open()) {
+		throw runtime_error("Graph::write_phasing_of: phasing output file cannot be opened. Note that the filename must not contain non-existing directories.");
+	}
+	write_phasing(phasing_outfile, genotyping_result, write_header, sample, ignore_imputed, contigs);
+}
 
-void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sampled_paths, bool write_header) {
+void Graph::write_sampled_panel(ostream& panel_outfile, const vector<SampledPanel>& sampled_paths, bool write_header, const vector<string>& contigs) {
 	if (this->variants_deleted) {
 		throw runtime_error("Graph::write_sampled_panel: variants have been deleted by delete_variant funtion. Re-build object.");
 	}
@@ -424,13 +433,7 @@ void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sam
 		throw runtime_error("Graph::write_sampled_panel: number of variants and number of computed phasings differ.");
 	}
 
-	ofstream panel_outfile;
 	if (write_header) {
-		panel_outfile.open(filename);
-		if (! panel_outfile.is_open()) {
-			throw runtime_error("Graph::write_sampled_panel: panel output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
-
 		// determine number of paths by looking into first SampledPanel object (assuming the number of paths is constant, which is always the case)
 		size_t nr_paths = sampled_paths[0].get_nr_paths();
 
@@ -438,6 +441,10 @@ void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sam
 		// write VCF header lines
 		panel_outfile << "##fileformat=VCFv4.2" << endl;
 		panel_outfile << "##fileDate=" << graph_get_date() << endl;
+		panel_outfile << "##source=PanGenie" << endl;
+		for (const string& contig : contigs) {
+			panel_outfile << "##contig=<ID=" << contig << ">" << endl;
+		}
 		// TODO output command line
 		panel_outfile << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">" << endl;
 		panel_outfile << "##INFO=<ID=UK,Number=1,Type=Integer,Description=\"Total number of unique kmers.\">" << endl;
@@ -452,11 +459,6 @@ void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sam
 		}
 		panel_outfile << endl;
 
-	} else {
-		panel_outfile.open(filename, std::ios_base::app);
-		if (! panel_outfile.is_open()) {
-			throw runtime_error("Graph::write_sampled_panel: panel output file cannot be opened. Note that the filename must not contain non-existing directories.");
-		}
 	}
 
 	size_t counter = 0;
@@ -548,6 +550,19 @@ void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sam
 			counter += 1;
 		}
 	}
+}
+
+void Graph::write_sampled_panel(string filename, const vector<SampledPanel>& sampled_paths, bool write_header, const vector<string>& contigs) {
+	ofstream panel_outfile;
+	if (write_header) {
+		panel_outfile.open(filename);
+	} else {
+		panel_outfile.open(filename, std::ios_base::app);
+	}
+	if (! panel_outfile.is_open()) {
+		throw runtime_error("Graph::write_sampled_panel: panel output file cannot be opened. Note that the filename must not contain non-existing directories.");
+	}
+	write_sampled_panel(panel_outfile, sampled_paths, write_header, contigs);
 }
 
 

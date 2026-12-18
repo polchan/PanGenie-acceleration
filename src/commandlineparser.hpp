@@ -7,6 +7,11 @@
 #include <vector>
 #include <utility>
 
+#ifdef PANGENIE_ACCELERATION
+inline constexpr char PANGENIE_VERSION[] = "v4.2.2-acceleration.1-rc.1";
+#else
+inline constexpr char PANGENIE_VERSION[] = "v4.2.2-acceleration.1-rc.1 (C++ only)";
+#endif
 
 size_t attempt_int_conversion(std::string s, std::string option);
 long double attempt_float_conversion(std::string s, std::string option);

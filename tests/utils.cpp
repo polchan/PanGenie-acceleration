@@ -3,6 +3,7 @@
 #include <sstream>
 #include <fstream>
 #include <iostream>
+#include "../src/gzstream.hpp"
 
 using namespace std;
 
@@ -20,7 +21,7 @@ bool compare_vectors (vector<double>& v1, vector<double>& v2) {
 }
 
 void parse_vcf_lines(string filename, vector<vector<string>>& computed_lines) {
-	ifstream file(filename);
+	GzInputStream file(filename);
 	string line;
 	while(getline(file, line)) {
 		vector<string> tokens;

@@ -8,21 +8,6 @@
 
 using namespace std;
 
-vector<char*> to_args(string readfile) {
-	vector<char*> args;
-	istringstream iss (readfile);
-	string token;
-	while(iss >> token) {
-		char* arg = new char [token.size() + 1];
-		copy(token.begin(), token.end(), arg);
-		arg[token.size()] = '\0';
-		args.push_back(arg);
-	}
-	args.push_back(0);
-	return args;
-}
-
-
 JellyfishCounter::JellyfishCounter (string readfile, size_t kmer_size, size_t nr_threads, uint64_t hash)
 {
 	jellyfish::mer_dna::k(kmer_size); // Set length of mers
@@ -35,17 +20,23 @@ JellyfishCounter::JellyfishCounter (string readfile, size_t kmer_size, size_t nr
 	// create the hash
 	this->jellyfish_hash = new mer_hash_type(hash_size, jellyfish::mer_dna::k()*2, counter_len, num_threads, num_reprobes);
 
-	// convert the readfile to char**
-	vector<char*> args = to_args(readfile);
+	try {
+		// Input files may be plain or gzip/bgzip-compressed; the stream manager
+		// decompresses them on the fly while Jellyfish consumes the k-mers.
+		vector<string> files = split_file_paths(readfile);
+		if (files.empty()) {
+			throw runtime_error("JellyfishCounter: no read file given.");
+		}
 
-	// count kmers
-	mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), &args[0], (&args[0])+1, canonical, COUNT);
-	jellyfish_counter.exec_join(num_threads);
-
-	// delete the readfile char**
-	for(size_t i = 0; i < args.size(); i++)
-		delete[] args[i];
-
+		// count kmers
+		mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), files, canonical, COUNT);
+		jellyfish_counter.exec_join(num_threads);
+		jellyfish_counter.throw_if_error();
+	} catch (...) {
+		delete this->jellyfish_hash;
+		this->jellyfish_hash = nullptr;
+		throw;
+	}
 }
 
 JellyfishCounter::JellyfishCounter (string readfile, vector<string> kmerfiles, size_t kmer_size, size_t nr_threads, uint64_t hash)
@@ -60,28 +51,33 @@ JellyfishCounter::JellyfishCounter (string readfile, vector<string> kmerfiles, s
 	// create the hash
 	this->jellyfish_hash = new mer_hash_type(hash_size, jellyfish::mer_dna::k()*2, counter_len, num_threads, num_reprobes);
 
-	// convert the filenames to char**
-	vector<char*> reads_args = to_args(readfile);
+	try {
+		// convert the filenames to a file list
+		vector<string> read_files = split_file_paths(readfile);
+		if (read_files.empty()) {
+			throw runtime_error("JellyfishCounter: no read file given.");
+		}
 
-	// process input kmers contained in the provided FASTQ files
-	for (auto kmerfile : kmerfiles) {
-		vector<char*> kmer_args = to_args(kmerfile);
-		mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), &kmer_args[0], (&kmer_args[0])+1, canonical, PRIME);
+		// process input kmers contained in the provided FASTQ files
+		for (auto kmerfile : kmerfiles) {
+			vector<string> kmer_files = split_file_paths(kmerfile);
+			if (kmer_files.empty()) {
+				throw runtime_error("JellyfishCounter: no kmer file given.");
+			}
+			mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), kmer_files, canonical, PRIME);
+			jellyfish_counter.exec_join(num_threads);
+			jellyfish_counter.throw_if_error();
+		}
+
+		// process read kmers
+		mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), read_files, canonical, UPDATE);
 		jellyfish_counter.exec_join(num_threads);
-
-		// delete the kmerfile char**
-		for(size_t i = 0; i < kmer_args.size(); i++)
-			delete[] kmer_args[i];
+		jellyfish_counter.throw_if_error();
+	} catch (...) {
+		delete this->jellyfish_hash;
+		this->jellyfish_hash = nullptr;
+		throw;
 	}
-
-	// process read kmers
-	mer_counter jellyfish_counter(num_threads, (*jellyfish_hash), &reads_args[0], (&reads_args[0])+1, canonical, UPDATE);
-	jellyfish_counter.exec_join(num_threads);
-
-	// delete the readfile char**
-	for(size_t i = 0; i < reads_args.size(); i++)
-		delete[] reads_args[i];
-
 }
 
 size_t JellyfishCounter::getKmerAbundance(string kmer){

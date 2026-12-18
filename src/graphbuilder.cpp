@@ -4,6 +4,7 @@
 #include <math.h>
 #include <regex>
 #include "graphbuilder.hpp"
+#include "gzstream.hpp"
 
 using namespace std;
 
@@ -72,12 +73,9 @@ void GraphBuilder::construct_graph(std::string filename, FastaReader* fasta_read
 	// stores chromosome names and their sizes (= nr of variant bubbles)
 	vector<pair<size_t,string>> chromosome_sizes;
 
-	if (filename.substr(filename.size()-3,3).compare(".gz") == 0) {
-		throw runtime_error("GraphBuilder::GraphBuilder: Uncompressed VCF-file is required.");
-	}
-	ifstream file(filename);
-	if (!file.good()) {
-		throw runtime_error("GraphBuilder::GraphBuilder: input VCF file cannot be opened.");
+	GzInputStream file(filename);
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
 	}
 	string line;
 	string previous_chrom("");
@@ -256,6 +254,10 @@ void GraphBuilder::construct_graph(std::string filename, FastaReader* fasta_read
 		previous_chrom = current_chrom;
 		previous_end_pos = current_end_pos;
 
+	}
+
+	if (file.error_state()->failed()) {
+		throw runtime_error(file.error_state()->message());
 	}
 
 	// add last cluster to list and store the Graph object

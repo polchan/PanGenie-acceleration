@@ -3,12 +3,14 @@
 #include "../src/commands.hpp"
 #include "../src/probabilitytable.hpp"
 #include "../src/hmm.hpp"
+#include "../src/gzstream.hpp"
 #include <cmath>
 #include <string>
 #include <vector>
 #include <iostream>
 #include <sstream>
 #include <fstream>
+#include <cstdio>
 #include <iomanip>
 #include <cereal/archives/binary.hpp>
 
@@ -36,17 +38,29 @@ TEST_CASE("Commands run_genotype_command1", "[Commands run_genotype_command1]") 
 
 	/** (1) produce results with command **/
 
+	// Stale indexes from an earlier run must not survive replacement of the VCF.
+	{
+		ofstream tbi(outname + "_genotyping.vcf.gz.tbi");
+		tbi << "stale";
+		ofstream csi(outname + "_genotyping.vcf.gz.csi");
+		csi << "stale";
+	}
+
 	run_genotype_command(precomputed_prefix, readfile, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, sampling_size, hash_size, panel_size, recombrate, output_panel);
 
 	// check if output file exists
 	{
-		ifstream file(outname + "_genotyping.vcf");
+		GzInputStream file(outname + "_genotyping.vcf.gz");
 		REQUIRE(file.good());
+		ifstream tbi(outname + "_genotyping.vcf.gz.tbi");
+		REQUIRE_FALSE(tbi.good());
+		ifstream csi(outname + "_genotyping.vcf.gz.csi");
+		REQUIRE_FALSE(csi.good());
 	}
 	// parse output file
 	string line;
 	vector<vector<string>> computed_lines;
-	parse_vcf_lines(outname + "_genotyping.vcf", computed_lines);
+	parse_vcf_lines(outname + "_genotyping.vcf.gz", computed_lines);
 
 	// check if output looks as expected
 	REQUIRE(computed_lines.size() == 2);
@@ -118,13 +132,13 @@ TEST_CASE("Commands run_genotype_command2", "[Commands run_genotype_command2]") 
 	run_genotype_command(precomputed_prefix, readfile, outname, sample_name, nr_jellyfish_threads, nr_core_threads, only_genotyping, only_phasing, effective_N, regularization, count_only_graph, ignore_imputed, sampling_size, hash_size, panel_size, recombrate, output_panel);
 	// check if output file exists
 	{
-		ifstream file(outname + "_genotyping.vcf");
+		GzInputStream file(outname + "_genotyping.vcf.gz");
 		REQUIRE(file.good());
 	}
 	// parse output file
 	string line;
 	vector<vector<string>> computed_lines;
-	parse_vcf_lines(outname + "_genotyping.vcf", computed_lines);
+	parse_vcf_lines(outname + "_genotyping.vcf.gz", computed_lines);
 
 	// check if output looks as expected
 	REQUIRE(computed_lines.size() == 2);
@@ -178,4 +192,48 @@ TEST_CASE("Commands run_genotype_command2", "[Commands run_genotype_command2]") 
 	for (size_t i = 0; i < expected_likelihoods.size(); ++i) {
 		REQUIRE(expected_likelihoods[i] == computed_lines[i][9]);
 	}
+}
+
+TEST_CASE("Commands legacy uncompressed VCF output", "[Commands legacy]") {
+	string precomputed_prefix = "../tests/data/index";
+	string readfile = "../tests/data/region-reads.fa";
+	string outname = "../tests/data/testlegacy";
+	string sample_name = "sample";
+	size_t nr_jellyfish_threads = 1;
+	size_t nr_core_threads = 1;
+	bool only_genotyping = true;
+	bool only_phasing = false;
+	long double effective_N = 0.00001L;
+	long double regularization = 0.01L;
+	bool count_only_graph = true;
+	bool ignore_imputed = false;
+	size_t sampling_size = 215;
+	uint64_t hash_size = 100000;
+	size_t panel_size = 0;
+	double recombrate = 1.26;
+	bool output_panel = false;
+
+	std::remove((outname + "_genotyping.vcf").c_str());
+	std::remove((outname + "_genotyping.vcf.gz").c_str());
+	{
+		ofstream stale_index(outname + "_genotyping.vcf.tbi");
+		stale_index << "stale";
+	}
+
+	run_genotype_command(precomputed_prefix, readfile, outname, sample_name,
+	                     nr_jellyfish_threads, nr_core_threads,
+	                     only_genotyping, only_phasing, effective_N, regularization,
+	                     count_only_graph, ignore_imputed, sampling_size, hash_size,
+	                     panel_size, recombrate, output_panel, 0.01L, 5, false, false);
+
+	ifstream legacy_file(outname + "_genotyping.vcf");
+	REQUIRE(legacy_file.good());
+	ifstream compressed_file(outname + "_genotyping.vcf.gz");
+	REQUIRE_FALSE(compressed_file.good());
+	ifstream stale_index(outname + "_genotyping.vcf.tbi");
+	REQUIRE_FALSE(stale_index.good());
+
+	vector<vector<string>> computed_lines;
+	parse_vcf_lines(outname + "_genotyping.vcf", computed_lines);
+	REQUIRE(computed_lines.size() == 2);
 }
